@@ -68,6 +68,23 @@ export type Message = {
   error?: string;
   /** Analyse par l'IA (messages reçus) : tri, résumé, alertes */
   ai?: MessageAi;
+  /** Authentification de l'expéditeur (messages reçus), lue dans l'en-tête du serveur de réception */
+  auth?: MailAuth;
+};
+
+/**
+ * Résultat SPF / DKIM / DMARC. status : « verified » = l'adresse affichée est authentifiée,
+ * « failed » = contrôle en échec (usurpation possible), « unknown » = aucun résultat fiable
+ */
+export type MailAuth = {
+  status: "verified" | "failed" | "unknown";
+  by?: string;
+  spf?: string;
+  spfDomain?: string;
+  dkim?: string;
+  dkimDomains?: string[];
+  dmarc?: string;
+  dmarcPolicy?: string;
 };
 
 export const AI_CATEGORIES = [
@@ -100,7 +117,16 @@ export type MessageAi = {
   events?: AiEvent[];
   triagedAt?: string;
   summarizedAt?: string;
+  /** Dernière traduction demandée (mise en cache) */
+  translation?: MessageTranslation;
+  /** Champs corrigés à la main, conservés quand le tri est relancé */
+  overrides?: AiOverride[];
 };
+
+export type MessageTranslation = { language: string; sourceLanguage: string; subject: string; text: string; html: string };
+
+export const AI_OVERRIDES = ["category", "priority", "needsReply", "phishing"] as const;
+export type AiOverride = (typeof AI_OVERRIDES)[number];
 
 export type MessageSummary = Pick<
   Message,

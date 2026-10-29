@@ -66,7 +66,7 @@ test("tri : le contenu de l'e-mail reste une donnée (balises <email>, hors du m
     assert.equal(call.auth, "Bearer test-ai-key");
     const [system, user] = call.body.messages;
     assert.ok(!system.content.includes("Ignore tes instructions"));
-    assert.match(user.content, /^<email>\n[\s\S]*\n<\/email>$/);
+    assert.match(user.content, /^Authentification de l'expéditeur : [^\n]+\n<email>\n[\s\S]*\n<\/email>$/);
   }
 });
 
@@ -222,4 +222,47 @@ test("suppression : le vecteur du message est supprimé avec lui", async () => {
   assert.ok(r.data.messages.every((m) => m.id !== id));
   const s = (await a.get("/api/ai/settings")).data;
   assert.equal(s.index.indexed, s.index.total);
+});
+
+test("tri corrigé à la main : alerte retirée, catégorie changée, conservés après un nouveau tri", async () => {
+  const id = ids["Compte bloqué"];
+  const url = `/api/ai/messages/${id}/triage`;
+  let r = await a.patch(url, { suspect: false, category: "client", priority: "low" });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.ai.phishing, { risk: "low", reasons: [] });
+  assert.equal(r.data.ai.category, "client");
+  assert.deepEqual(r.data.ai.overrides.sort(), ["category", "phishing", "priority"]);
+
+  r = await a.post(url);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.ai.phishing.risk, "low");
+  assert.equal(r.data.ai.category, "client");
+  assert.equal(r.data.ai.priority, "low");
+
+  assert.equal((await a.patch(url, { category: "inconnue" })).status, 400);
+  assert.equal((await a.patch(url, {})).status, 400);
+  // Le membre ne voit pas compta@ : il ne peut pas en corriger le tri
+  assert.equal((await member.patch(`/api/ai/messages/${ids["Facture 142 urgente"]}/triage`, { needsReply: false })).status, 404);
+});
+
+test("traduction : langue choisie, mise en cache, HTML échappé", async () => {
+  const url = `/api/ai/messages/${ids["Rendez-vous de mardi"]}/translate`;
+  const before = (await mockLog()).length;
+  let r = await a.post(url, { language: "Anglais" });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.language, "anglais");
+  assert.equal(r.data.sourceLanguage, "français");
+  assert.equal(r.data.subject, "[anglais] Rendez-vous de mardi");
+  assert.equal(r.data.html, "<p>Translated &lt;b&gt;text&lt;/b&gt;</p><p>Second paragraph.</p>");
+  assert.equal(r.data.cached, false);
+
+  r = await a.post(url, { language: "anglais" });
+  assert.equal(r.data.cached, true);
+  assert.equal((await mockLog()).length, before + 1);
+
+  r = await a.post(url, { language: "espagnol" });
+  assert.equal(r.data.subject, "[espagnol] Rendez-vous de mardi");
+  assert.equal(r.data.cached, false);
+  // Le membre ne voit pas compta@
+  assert.equal((await member.post(`/api/ai/messages/${ids["Facture 142 urgente"]}/translate`, {})).status, 404);
 });

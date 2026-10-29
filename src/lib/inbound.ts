@@ -5,6 +5,7 @@ import sanitizeHtml from "sanitize-html";
 import { processIncoming } from "./ai-mail";
 import { storeAttachment } from "./attachments";
 import { DuplicateError } from "./db";
+import { checkAuth } from "./mail-auth";
 import { messages } from "./store";
 import { escapeHtml, htmlToText } from "./email-html";
 import type { Address, AttachmentMeta, Message } from "./types";
@@ -220,6 +221,7 @@ async function importRaw(raw: ArrayBuffer, item: WorkerItem): Promise<Message | 
     };
   }
 
+  message.auth = checkAuth(raw, message.from.address);
   // Domaine d'envoi auquel appartient le message (celui de l'adresse qui l'a reçu)
   message.domain = (message.deliveredTo ?? message.to[0]?.address ?? "").split("@")[1]?.toLowerCase() || undefined;
   try {

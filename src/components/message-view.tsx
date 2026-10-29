@@ -14,15 +14,20 @@ import {
   Reply,
   ReplyAll,
   RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
   Star,
   Trash2,
   XCircle,
 } from "lucide-react";
-import { MessageAiPanel } from "./ai";
+import { MessageAiPanel, TranslationBar } from "./ai";
 import { EmailFrame } from "./email-frame";
 import { formatAddress } from "@/lib/addresses";
 import { formatBytes, formatFullDate } from "@/lib/api";
-import type { Address, Message } from "@/lib/types";
+import { escapeHtml } from "@/lib/email-html";
+import { describeAuth } from "@/lib/mail-auth";
+import { useState } from "react";
+import type { Address, MailAuth, Message, MessageAi, MessageTranslation } from "@/lib/types";
 import { Avatar, Button, IconButton, Spinner, cn } from "./ui";
 
 export type ViewAction =
@@ -43,6 +48,7 @@ export function MessageView({
   loading,
   deliveryError,
   onAction,
+  onAiChange,
   onBack,
 }: {
   message: Message | null;
@@ -50,8 +56,11 @@ export function MessageView({
   loading: boolean;
   /** bodyHtml : corps prérempli (réponse suggérée par l'IA) */
   onAction: (action: ViewAction, bodyHtml?: string) => void;
+  onAiChange?: (ai: MessageAi) => void;
   onBack: () => void;
 }) {
+  // Traduction affichée à la place du corps (pour le message ouvert seulement)
+  const [translated, setTranslated] = useState<{ id: string; translation: MessageTranslation } | null>(null);
   if (loading && !message) {
     return (
       <div className="flex h-full items-center justify-center text-muted">
@@ -73,6 +82,7 @@ export function MessageView({
     );
   }
 
+  const translation = translated?.id === message.id ? translated.translation : null;
   const inTrash = message.folder === "trash";
   const isDraft = message.folder === "drafts";
   const incoming = message.direction === "in";
@@ -160,6 +170,7 @@ export function MessageView({
                 <div className="min-w-0">
                   <span className="text-sm font-semibold">{message.from.name || message.from.address}</span>
                   {message.from.name && <span className="ml-1.5 text-muted">&lt;{message.from.address}&gt;</span>}
+                  {incoming && message.auth && <AuthBadge auth={message.auth} />}
                 </div>
                 <time className="shrink-0 text-xs text-muted" dateTime={date}>
                   {formatFullDate(date)}
@@ -181,10 +192,30 @@ export function MessageView({
             </div>
           )}
           {message.result && <DeliveryStatus result={message.result} delivery={message.delivery} trackingError={deliveryError} />}
-          {incoming && !inTrash && <MessageAiPanel key={message.id} message={message} onReply={(html) => onAction("reply", html)} />}
+          {incoming && !inTrash && (
+            <MessageAiPanel
+              key={message.id}
+              message={message}
+              onReply={(html) => onAction("reply", html)}
+              onAiChange={onAiChange}
+              onTranslate={(translation) => setTranslated({ id: message.id, translation })}
+            />
+          )}
 
           <div className="mt-6">
-            <EmailFrame html={message.html ?? message.bodyHtml} />
+            {translation ? (
+              <>
+                <TranslationBar
+                  messageId={message.id}
+                  translation={translation}
+                  onChange={(t) => setTranslated({ id: message.id, translation: t })}
+                  onClose={() => setTranslated(null)}
+                />
+                <EmailFrame html={`<p><b>${escapeHtml(translation.subject)}</b></p>${translation.html}`} />
+              </>
+            ) : (
+              <EmailFrame html={message.html ?? message.bodyHtml} />
+            )}
             {message.rawId && (
               <a href={`/api/attachments/${message.rawId}?download`} className="mt-2 inline-flex items-center gap-1 text-xs text-subtle hover:text-fg">
                 <Download size={12} /> Télécharger l&apos;original (.eml)
@@ -264,5 +295,24 @@ function DeliveryStatus({
         <p className="w-full text-xs text-subtle">{trackingError}</p>
       )}
     </div>
+  );
+}
+
+/** Résultat SPF / DKIM / DMARC de l'expéditeur, à côté de son adresse */
+function AuthBadge({ auth }: { auth: MailAuth }) {
+  if (auth.status === "unknown") return null;
+  const detail = describeAuth(auth);
+  const verified = auth.status === "verified";
+  return (
+    <span
+      className={cn(
+        "ml-2 inline-flex items-center gap-1 rounded px-1.5 align-[1px] text-[11px] font-medium",
+        verified ? "bg-success-soft text-success" : "bg-danger-soft text-danger",
+      )}
+      title={`${verified ? "Adresse de l'expéditeur authentifiée" : "L'adresse de l'expéditeur n'a pas pu être authentifiée : elle peut être usurpée"}${detail ? `\n${detail}` : ""}`}
+    >
+      {verified ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
+      {verified ? "Vérifié" : "Non authentifié"}
+    </span>
   );
 }

@@ -1,5 +1,7 @@
 import { collectUnusedAttachments } from "@/lib/attachments";
 import { database } from "@/lib/db";
+import { attachmentKey, getFile } from "@/lib/files";
+import { checkAuth } from "@/lib/mail-auth";
 import { HttpError, handler, readJson, summarize } from "@/lib/server";
 import { canSeeMessage, currentUser } from "@/lib/session";
 import { messages } from "@/lib/store";
@@ -11,6 +13,14 @@ export const GET = handler(async (_req: Request, { params }: Ctx) => {
   const { id } = await params;
   const message = await messages.get(id, { bodies: true });
   if (!message || !canSeeMessage(currentUser(), message)) throw new HttpError(404, "Message introuvable");
+  // Messages reçus avant le contrôle d'authentification : calculé une fois, depuis l'original
+  if (message.direction === "in" && !message.auth && message.rawId) {
+    const raw = await getFile(attachmentKey(message.rawId)).catch(() => null);
+    if (raw) {
+      message.auth = checkAuth(raw.data, message.from.address);
+      await messages.update(id, { set: { auth: message.auth } });
+    }
+  }
   return Response.json({ message });
 });
 

@@ -1,10 +1,10 @@
 "use client";
 
 import type { Editor } from "@tiptap/react";
-import { AlertTriangle, CalendarPlus, Flag, Languages, Loader2, MessageSquareReply, RefreshCw, Sparkles } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Languages as TranslateIcon, ChevronDown, Flag, Languages, Loader2, MessageSquareReply, Pencil, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { api } from "@/lib/api";
-import type { AiCategory, AiStatus, Message, MessageSummary } from "@/lib/types";
+import { AI_CATEGORIES, type AiCategory, type AiStatus, type Message, type MessageAi, type MessageSummary, type MessageTranslation } from "@/lib/types";
 import { Button, Field, Modal, cn, inputClass, useToast } from "./ui";
 
 /* ---------- Contexte ---------- */
@@ -68,14 +68,67 @@ export function AiBadges({ ai, compact }: { ai: MessageSummary["ai"]; compact?: 
 
 /* ---------- Panneau IA d'un message reçu ---------- */
 
-export function MessageAiPanel({ message, onReply }: { message: Message; onReply: (html: string) => void }) {
+/** Section repliable, état mémorisé dans le navigateur (le même pour tous les messages) */
+function useCollapsed(key: string): [boolean, () => void] {
+  const storageKey = `openmail.collapsed.${key}`;
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () =>
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(storageKey, c ? "0" : "1");
+      } catch {}
+      return !c;
+    });
+  return [collapsed, toggle];
+}
+
+function CollapseButton({ collapsed, onClick, className }: { collapsed: boolean; onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={collapsed ? "Déplier" : "Replier"}
+      aria-label={collapsed ? "Déplier" : "Replier"}
+      aria-expanded={!collapsed}
+      className={cn("rounded p-1", className)}
+    >
+      <ChevronDown size={15} className={cn("transition-transform", collapsed && "-rotate-90")} />
+    </button>
+  );
+}
+
+type TriageEdit = { category?: AiCategory; priority?: "high" | "normal" | "low"; needsReply?: boolean; suspect?: boolean };
+
+export function MessageAiPanel({
+  message,
+  onReply,
+  onAiChange,
+  onTranslate,
+}: {
+  message: Message;
+  onReply: (html: string) => void;
+  /** Traduction obtenue : affichée à la place du corps du message */
+  onTranslate?: (translation: MessageTranslation) => void;
+  /** Tri corrigé ou relancé : met à jour le message affiché et la liste */
+  onAiChange?: (ai: MessageAi) => void;
+}) {
   const toast = useToast();
   const canSummarize = useAiFeature("summary");
+  const canTriage = useAiFeature("triage");
   const [summary, setSummary] = useState<{ id: string; text: string } | null>(
     message.ai?.summary ? { id: message.id, text: message.ai.summary } : null,
   );
   const [replies, setReplies] = useState<{ id: string; list: { text: string; html: string }[] } | null>(null);
-  const [busy, setBusy] = useState<"summary" | "replies" | null>(null);
+  const [busy, setBusy] = useState<"summary" | "replies" | "triage" | "translate" | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [alertCollapsed, toggleAlert] = useCollapsed("ai-alert");
+  const [panelCollapsed, togglePanel] = useCollapsed("ai-panel");
   const ai = message.ai;
   const shownSummary = summary?.id === message.id ? summary.text : ai?.summary;
   const shownReplies = replies?.id === message.id ? replies.list : null;
@@ -97,33 +150,96 @@ export function MessageAiPanel({ message, onReply }: { message: Message; onReply
     }
   };
 
+  const translate = async () => {
+    setBusy("translate");
+    try {
+      onTranslate?.(await requestTranslation(message.id, "français"));
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const editTriage = async (edit: TriageEdit | null) => {
+    setBusy("triage");
+    try {
+      const r = edit
+        ? await api<{ ai: MessageAi }>(`/api/ai/messages/${message.id}/triage`, { method: "PATCH", json: edit })
+        : await api<{ ai: MessageAi }>(`/api/ai/messages/${message.id}/triage`, { method: "POST" });
+      onAiChange?.(r.ai);
+      if (edit?.suspect === false) toast("Alerte retirée pour ce message", "success");
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const risky = ai?.phishing && ai.phishing.risk !== "low";
   if (!canSummarize && !ai?.triagedAt) return null;
+  const showBody = !panelCollapsed;
 
   return (
     <div className="mt-4 space-y-3">
       {risky && (
         <div className="flex items-start gap-2 rounded-xl bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-          <div>
-            <b className="font-semibold">{ai.phishing!.risk === "high" ? "Hameçonnage probable." : "Message suspect."}</b> Ne cliquez sur aucun lien et ne
-            communiquez aucun mot de passe ni coordonnée bancaire.
-            {ai.phishing!.reasons.length > 0 && <span className="block text-danger/80">{ai.phishing!.reasons.join(" · ")}</span>}
+          <div className="min-w-0 flex-1">
+            <b className="font-semibold">{ai.phishing!.risk === "high" ? "Hameçonnage probable." : "Message suspect."}</b>
+            {!alertCollapsed && (
+              <>
+                {" "}
+                Ne cliquez sur aucun lien et ne communiquez aucun mot de passe ni coordonnée bancaire.
+                {ai.phishing!.reasons.length > 0 && <span className="block text-danger/80">{ai.phishing!.reasons.join(" · ")}</span>}
+              </>
+            )}
           </div>
+          <button
+            type="button"
+            onClick={() => editTriage({ suspect: false })}
+            disabled={busy !== null}
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-medium hover:bg-danger/10 disabled:opacity-50"
+          >
+            <ShieldCheck size={13} /> Ce n&apos;est pas suspect
+          </button>
+          <CollapseButton collapsed={alertCollapsed} onClick={toggleAlert} className="-my-0.5 shrink-0 hover:bg-danger/10" />
         </div>
       )}
 
-      <div className="rounded-xl border border-line bg-surface px-3.5 py-3">
+      <div className={cn("rounded-xl border border-line bg-surface px-3.5", panelCollapsed ? "py-1.5" : "py-3")}>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Sparkles size={14} className="text-accent" />
-          <span className="text-[13px] font-semibold">Assistant</span>
+          <button type="button" onClick={togglePanel} aria-expanded={!panelCollapsed} className="inline-flex items-center gap-1.5 rounded">
+            <Sparkles size={14} className="text-accent" />
+            <span className="text-[13px] font-semibold">Assistant</span>
+          </button>
           <AiBadges ai={ai ? { ...ai, phishing: undefined } : undefined} />
+          {ai?.triagedAt && (
+            <button
+              type="button"
+              title="Modifier le tri"
+              aria-label="Modifier le tri"
+              aria-pressed={editing}
+              onClick={() => {
+                setEditing((e) => !e);
+                if (panelCollapsed) togglePanel();
+              }}
+              className={cn("rounded p-1 text-subtle hover:text-fg", editing && "bg-surface-2 text-fg")}
+            >
+              <Pencil size={12} />
+            </button>
+          )}
           <span className="flex-1" />
-          {canSummarize && (
+          {canSummarize && showBody && (
             <>
               {!shownSummary && (
                 <Button size="sm" variant="ghost" onClick={() => run("summary")} disabled={busy !== null}>
                   {busy === "summary" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} Résumer
+                </Button>
+              )}
+              {onTranslate && (
+                <Button size="sm" variant="ghost" onClick={translate} disabled={busy !== null}>
+                  {busy === "translate" ? <Loader2 size={13} className="animate-spin" /> : <TranslateIcon size={13} />} Traduire
                 </Button>
               )}
               <Button size="sm" variant="ghost" onClick={() => run("replies")} disabled={busy !== null}>
@@ -131,22 +247,68 @@ export function MessageAiPanel({ message, onReply }: { message: Message; onReply
               </Button>
             </>
           )}
+          <CollapseButton collapsed={panelCollapsed} onClick={togglePanel} className="text-subtle hover:bg-hover hover:text-fg" />
         </div>
 
-        {shownSummary ? (
-          <div className="mt-2 flex items-start gap-2">
-            <p className="flex-1 whitespace-pre-line text-[13px] leading-relaxed text-fg/90">{shownSummary}</p>
-            {canSummarize && (
-              <button type="button" title="Régénérer le résumé" aria-label="Régénérer le résumé" onClick={() => run("summary", true)} className="rounded p-1 text-subtle hover:text-fg">
-                <RefreshCw size={13} className={cn(busy === "summary" && "animate-spin")} />
-              </button>
+        {showBody && editing && ai && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-2.5 py-2 text-[13px]">
+            <select
+              className={cn(inputClass, "h-7 w-auto py-0 text-[13px]")}
+              aria-label="Catégorie"
+              value={ai.category ?? "autre"}
+              disabled={busy !== null}
+              onChange={(e) => editTriage({ category: e.target.value as AiCategory })}
+            >
+              {AI_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {CATEGORY_LABELS[c]}
+                </option>
+              ))}
+            </select>
+            <select
+              className={cn(inputClass, "h-7 w-auto py-0 text-[13px]")}
+              aria-label="Priorité"
+              value={ai.priority ?? "normal"}
+              disabled={busy !== null}
+              onChange={(e) => editTriage({ priority: e.target.value as "high" | "normal" | "low" })}
+            >
+              <option value="high">Prioritaire</option>
+              <option value="normal">Priorité normale</option>
+              <option value="low">Priorité basse</option>
+            </select>
+            <label className="inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={Boolean(ai.needsReply)} disabled={busy !== null} onChange={(e) => editTriage({ needsReply: e.target.checked })} />
+              À répondre
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={Boolean(risky)} disabled={busy !== null} onChange={(e) => editTriage({ suspect: e.target.checked })} />
+              Suspect
+            </label>
+            <span className="flex-1" />
+            {busy === "triage" && <Loader2 size={13} className="animate-spin text-muted" />}
+            {canTriage && (
+              <Button size="sm" variant="ghost" onClick={() => editTriage(null)} disabled={busy !== null} title="Vos corrections sont conservées">
+                <RefreshCw size={13} /> Réanalyser
+              </Button>
             )}
           </div>
-        ) : (
-          ai?.gist && <p className="mt-2 text-[13px] text-muted">{ai.gist}</p>
         )}
 
-        {ai?.events && ai.events.length > 0 && (
+        {showBody &&
+          (shownSummary ? (
+            <div className="mt-2 flex items-start gap-2">
+              <p className="flex-1 whitespace-pre-line text-[13px] leading-relaxed text-fg/90">{shownSummary}</p>
+              {canSummarize && (
+                <button type="button" title="Régénérer le résumé" aria-label="Régénérer le résumé" onClick={() => run("summary", true)} className="rounded p-1 text-subtle hover:text-fg">
+                  <RefreshCw size={13} className={cn(busy === "summary" && "animate-spin")} />
+                </button>
+              )}
+            </div>
+          ) : (
+            ai?.gist && <p className="mt-2 text-[13px] text-muted">{ai.gist}</p>
+          ))}
+
+        {showBody && ai?.events && ai.events.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
             {ai.events.map((e, i) => (
               <a
@@ -162,7 +324,7 @@ export function MessageAiPanel({ message, onReply }: { message: Message; onReply
           </div>
         )}
 
-        {shownReplies && (
+        {showBody && shownReplies && (
           <div className="mt-3 space-y-1.5">
             <p className="text-[11px] font-medium uppercase tracking-wide text-subtle">Réponses proposées (modifiables avant envoi)</p>
             {shownReplies.map((r, i) => (
@@ -181,6 +343,66 @@ export function MessageAiPanel({ message, onReply }: { message: Message; onReply
     </div>
   );
 }
+
+export function requestTranslation(id: string, language: string, refresh = false) {
+  return api<MessageTranslation>(`/api/ai/messages/${id}/translate`, { method: "POST", json: { language, refresh } });
+}
+
+/** Bandeau au-dessus d'un message traduit : langue, autre langue, retour à l'original */
+export function TranslationBar({
+  messageId,
+  translation,
+  onChange,
+  onClose,
+}: {
+  messageId: string;
+  translation: MessageTranslation;
+  onChange: (translation: MessageTranslation) => void;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const change = async (language: string, refresh = false) => {
+    setBusy(true);
+    try {
+      onChange(await requestTranslation(messageId, language, refresh));
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const languages = TRANSLATE_LANGUAGES.includes(translation.language) ? TRANSLATE_LANGUAGES : [translation.language, ...TRANSLATE_LANGUAGES];
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-[13px]">
+      <TranslateIcon size={14} className="text-accent" />
+      <span>
+        {translation.sourceLanguage && translation.sourceLanguage !== translation.language ? `Original en ${translation.sourceLanguage} · traduit en` : "Traduit en"}
+      </span>
+      <select
+        className={cn(inputClass, "h-7 w-auto py-0 text-[13px]")}
+        aria-label="Langue de traduction"
+        value={translation.language}
+        disabled={busy}
+        onChange={(e) => change(e.target.value)}
+      >
+        {languages.map((l) => (
+          <option key={l}>{l}</option>
+        ))}
+      </select>
+      {busy && <Loader2 size={13} className="animate-spin text-muted" />}
+      <span className="flex-1" />
+      <button type="button" title="Retraduire" aria-label="Retraduire" onClick={() => change(translation.language, true)} disabled={busy} className="rounded p-1 text-subtle hover:text-fg">
+        <RefreshCw size={13} />
+      </button>
+      <button type="button" onClick={onClose} className="rounded px-1.5 py-0.5 font-medium text-accent hover:underline">
+        Afficher l&apos;original
+      </button>
+    </div>
+  );
+}
+
+const TRANSLATE_LANGUAGES = ["français", "anglais", "espagnol", "allemand", "italien", "portugais", "néerlandais", "arabe", "chinois"];
 
 function formatEventDate(iso: string) {
   const [d, t] = iso.split("T");

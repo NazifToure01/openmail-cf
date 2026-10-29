@@ -7,7 +7,7 @@ import { createServer } from "node:http";
  *   /v1/chat/completions, /v1/embeddings   IA (réponses déterministes selon la tâche)
  *   /client/v4/accounts/:id/email/sending/send   envoi d'e-mails
  *   /inbox/messages[/:key]                 Worker de réception (file d'attente en mémoire)
- *   POST /__inbox   { from, to, subject, text }   ajoute un e-mail reçu
+ *   POST /__inbox   { from, to, subject, text, headers? }   ajoute un e-mail reçu (headers : en-têtes bruts placés en tête)
  *   GET  /__log                            requêtes reçues (IA et envois)
  */
 
@@ -45,6 +45,8 @@ function chatReply(messages) {
         phishing: text.includes("mot de passe") ? { risk: "high", reasons: ["Demande d'identifiants"] } : { risk: "low", reasons: [] },
         events: text.includes("rendez-vous") ? [{ title: "Rendez-vous", start: "2026-11-03T14:00", location: "Paris" }] : [],
       });
+    case "traduction":
+      return JSON.stringify({ sourceLanguage: "Français", subject: `[${system.match(/en ([^.]+)\./)?.[1]}] ${subject}`, text: "Translated <b>text</b>\n\nSecond paragraph." });
     case "résumé":
       return `- Point clé : ${subject}\n- À faire : répondre`;
     case "réponses":
@@ -78,6 +80,7 @@ export function startMockServer(port = 0) {
     if (path === "/__inbox" && req.method === "POST") {
       const key = `msg:${String(Date.now()).padStart(15, "0")}-${++seq}`;
       const mime =
+        (body.headers ?? "") +
         `From: ${body.fromName ?? "Expéditeur"} <${body.from}>\r\nTo: ${body.to}\r\nSubject: ${body.subject}\r\n` +
         `Message-ID: <${key}@mock>\r\nDate: ${new Date().toUTCString()}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body.text}\r\n`;
       inbox.set(key, { mime, from: body.from, to: body.to, receivedAt: new Date().toISOString() });

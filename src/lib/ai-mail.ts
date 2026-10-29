@@ -4,11 +4,12 @@ import { sendWithCloudflare, toCloudflareAddress } from "./cloudflare";
 import { database, placeholders } from "./db";
 import { instanceDomain } from "./domains";
 import { escapeHtml, htmlToText } from "./email-html";
+import { describeAuth } from "./mail-auth";
 import { HttpError } from "./errors";
 import { canSeeMessage, type SessionUser } from "./session";
 import { getBranding } from "./settings";
 import { aiSettings, identities, messages, users } from "./store";
-import { AI_CATEGORIES, type AiCategory, type AiEvent, type Message, type MessageAi } from "./types";
+import { AI_CATEGORIES, type AiCategory, type AiOverride, type MessageTranslation, type AiEvent, type Message, type MessageAi } from "./types";
 
 /**
  * Fonctionnalités IA de la messagerie. Règle commune : le contenu des e-mails est une donnée non
@@ -71,7 +72,9 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/;
 export function cleanTriage(raw: TriageJson): MessageAi {
   const category = AI_CATEGORIES.includes(raw.category as AiCategory) ? (raw.category as AiCategory) : "autre";
   const priority = raw.priority === "high" || raw.priority === "low" ? raw.priority : "normal";
-  const risk = raw.phishing?.risk === "high" || raw.phishing?.risk === "medium" ? raw.phishing.risk : "low";
+  const reasons = (Array.isArray(raw.phishing?.reasons) ? raw.phishing.reasons : []).map((r) => clip(r, 160)).filter(Boolean).slice(0, 4);
+  // Une alerte sans raison précise n'est pas retenue
+  const risk = (raw.phishing?.risk === "high" || raw.phishing?.risk === "medium") && reasons.length ? raw.phishing.risk : "low";
   const events: AiEvent[] = (Array.isArray(raw.events) ? raw.events : [])
     .filter((e) => e && typeof e.start === "string" && ISO_DATE.test(e.start.slice(0, 19)))
     .slice(0, 3)
@@ -86,9 +89,16 @@ export function cleanTriage(raw: TriageJson): MessageAi {
     priority,
     needsReply: raw.needsReply === true,
     gist: clip(raw.gist, 200),
-    phishing: { risk, reasons: (Array.isArray(raw.phishing?.reasons) ? raw.phishing.reasons : []).map((r) => clip(r, 160)).filter(Boolean).slice(0, 4) },
+    phishing: { risk, reasons: risk === "low" ? [] : reasons },
     events,
   };
+}
+
+function authForPrompt(m: Message): string {
+  const auth = m.auth;
+  const label = auth?.status === "verified" ? "vérifié" : auth?.status === "failed" ? "échec" : "non vérifiable";
+  const detail = auth ? describeAuth(auth) : "";
+  return `Authentification de l'expéditeur : ${label}${detail ? ` (${detail})` : ""}`;
 }
 
 export async function triageMessage(m: Message, who = "auto"): Promise<MessageAi> {
@@ -106,13 +116,62 @@ export async function triageMessage(m: Message, who = "auto"): Promise<MessageAi
           ' "gist": résumé en une phrase (moins de 25 mots), dans la langue de l\'e-mail,\n' +
           ' "phishing": {"risk": "low" | "medium" | "high", "reasons": [raisons courtes en français]},\n' +
           ' "events": [{"title", "start": "AAAA-MM-JJTHH:MM", "end"?, "location"?}] pour les rendez-vous, réunions ou échéances précises}\n' +
-          "Signale un hameçonnage probable (urgence artificielle, demande d'identifiants ou de paiement, expéditeur qui imite une marque, lien trompeur).",
+          "Hameçonnage : la très grande majorité des e-mails sont légitimes, le risque est \"low\" par défaut. " +
+          "Sont normaux et ne justifient pas d'alerte : les demandes de documents ou d'informations d'un prestataire, d'une banque ou d'un service de conformité " +
+          "(KYC/KYB, justificatif de domicile, numéro fiscal, statuts) auxquelles on répond par e-mail ou sur leur plateforme ; les liens vers le site ou la documentation de l'expéditeur ; " +
+          "les adresses techniques ou sous-domaines de service (noreply@, notifications@, support@, cases.exemple.com, mail.exemple.com) ; les factures, notifications et newsletters.\n" +
+          "\"medium\" seulement avec un signal concret, \"high\" seulement avec plusieurs : demande de mot de passe, code de vérification ou numéro de carte ; " +
+          "paiement urgent ou changement de coordonnées bancaires ; domaine qui imite une marque (faute de frappe, marque citée sans rapport avec le domaine) ; " +
+          "menace de fermeture de compte ou urgence artificielle ; pièce jointe exécutable. Chaque raison doit citer un élément précis de l'e-mail, sinon \"low\".\n" +
+          "Le résultat d'authentification de l'expéditeur, donné avant l'e-mail, est fiable (contrôlé par le serveur de réception) : " +
+          "« vérifié » signifie que l'adresse de l'expéditeur n'est pas usurpée, ne signale donc pas son domaine comme suspect ; " +
+          "« échec » est un signal fort d'usurpation.",
       },
-      { role: "user", content: emailForPrompt(m, 5000) },
+      { role: "user", content: `${authForPrompt(m)}\n${emailForPrompt(m, 5000)}` },
     ],
     { maxTokens: 500 },
   );
-  return saveAi(m.id, { ...cleanTriage(raw), triagedAt: new Date().toISOString() });
+  const result = cleanTriage(raw);
+  // Contrôle d'authentification en échec : l'alerte ne dépend pas de l'avis du modèle
+  if (m.auth?.status === "failed" && result.phishing?.risk === "low") {
+    result.phishing = { risk: "medium", reasons: ["Expéditeur non authentifié : l'adresse affichée peut être usurpée"] };
+  }
+  // Les corrections faites à la main l'emportent sur un nouveau tri
+  for (const key of m.ai?.overrides ?? []) {
+    (result as Record<string, unknown>)[key] = m.ai?.[key];
+  }
+  return saveAi(m.id, { ...result, triagedAt: new Date().toISOString() });
+}
+
+export type TriageEdit = { category?: AiCategory; priority?: "high" | "normal" | "low"; needsReply?: boolean; suspect?: boolean };
+
+/** Correction manuelle du tri (catégorie, priorité, réponse attendue, alerte d'hameçonnage) */
+export async function editTriage(m: Message, edit: TriageEdit): Promise<MessageAi> {
+  const ai: MessageAi = {};
+  const changed: AiOverride[] = [];
+  if (edit.category !== undefined) {
+    if (!AI_CATEGORIES.includes(edit.category)) throw new HttpError(400, "Catégorie inconnue");
+    ai.category = edit.category;
+    changed.push("category");
+  }
+  if (edit.priority !== undefined) {
+    if (!["high", "normal", "low"].includes(edit.priority)) throw new HttpError(400, "Priorité inconnue");
+    ai.priority = edit.priority;
+    changed.push("priority");
+  }
+  if (typeof edit.needsReply === "boolean") {
+    ai.needsReply = edit.needsReply;
+    changed.push("needsReply");
+  }
+  if (typeof edit.suspect === "boolean") {
+    ai.phishing = edit.suspect
+      ? { risk: "medium", reasons: m.ai?.phishing?.risk !== "low" ? (m.ai?.phishing?.reasons ?? []) : ["Signalé comme suspect"] }
+      : { risk: "low", reasons: [] };
+    changed.push("phishing");
+  }
+  if (!changed.length) throw new HttpError(400, "Aucune modification");
+  ai.overrides = [...new Set([...(m.ai?.overrides ?? []), ...changed])];
+  return saveAi(m.id, ai);
 }
 
 /* ---------- Résumé et réponses suggérées ---------- */
@@ -156,6 +215,40 @@ export async function suggestReplies(m: Message, user: SessionUser): Promise<str
     .slice(0, 3);
   if (!replies.length) throw new HttpError(502, "Le service d'IA n'a proposé aucune réponse");
   return replies;
+}
+
+/* ---------- Traduction ---------- */
+
+export async function translateMessage(m: Message, user: SessionUser, language: string, refresh = false): Promise<MessageTranslation & { cached: boolean }> {
+  const target = clip(language, 40).toLowerCase() || "français";
+  const cached = m.ai?.translation;
+  if (cached && cached.language === target && !refresh) return { ...cached, cached: true };
+  await consume(user.id);
+  const raw = await chatJson<{ sourceLanguage?: string; subject?: string; text?: string }>(
+    [
+      {
+        role: "system",
+        content:
+          `[tâche: traduction] Tu traduis des e-mails reçus en ${target}. ${GUARD}\n` +
+          'Réponds uniquement avec un objet JSON {"sourceLanguage": langue d\'origine en français et en minuscules (ex. « anglais »), ' +
+          '"subject": objet traduit, "text": corps traduit}. Traduis fidèlement tout le corps, sans résumer ni commenter ; ' +
+          "garde les noms propres, montants, dates, adresses et liens tels quels ; paragraphes séparés par une ligne vide, listes avec « - » ou « 1. ».",
+      },
+      { role: "user", content: emailForPrompt(m, 12000) },
+    ],
+    { maxTokens: 4000 },
+  );
+  const text = typeof raw.text === "string" ? raw.text.trim().slice(0, 30000) : "";
+  if (!text) throw new HttpError(502, "Le service d'IA n'a renvoyé aucune traduction");
+  const translation: MessageTranslation = {
+    language: target,
+    sourceLanguage: clip(raw.sourceLanguage, 40).toLowerCase(),
+    subject: clip(raw.subject, 300) || m.subject,
+    text,
+    html: textToEditorHtml(text),
+  };
+  await saveAi(m.id, { translation });
+  return { ...translation, cached: false };
 }
 
 /* ---------- Aide à la rédaction ---------- */

@@ -9,7 +9,7 @@
 - 🌐 Un domaine par instance, autant d'adresses que vous voulez (`contact@`, `support@`…), plusieurs utilisateurs avec droits par adresse
 - 📊 Suivi de remise (Délivré / Rejeté) via les journaux d'envoi Cloudflare
 - 🎨 Nom et logo de votre instance (favicon compris) choisis à l'installation, modifiables ensuite
-- 🤖 **IA facultative** : assistant de rédaction, résumés, réponses suggérées, tri et alerte d'hameçonnage, recherche par le sens, résumé quotidien — avec Workers AI (sans clé) ou la clé de votre choix (Mistral, OpenAI…)
+- 🤖 **IA facultative** : assistant de rédaction, résumés, traduction des e-mails reçus, réponses suggérées, tri et alerte d'hameçonnage, recherche par le sens, résumé quotidien — avec Workers AI (sans clé) ou la clé de votre choix (Mistral, OpenAI…)
 - 🚀 Déploiement en **une commande**
 
 ---
@@ -232,7 +232,7 @@ npm test
 Tests de bout en bout ([`tests/`](tests/)) : le script démarre un **serveur factice** qui remplace le fournisseur d'IA (API compatible OpenAI), l'API Cloudflare et le Worker de réception, crée une base D1 locale **temporaire** (vos données de développement ne sont pas touchées), lance l'app puis exécute les scénarios avec `node --test` :
 
 - [`01-core.test.mjs`](tests/01-core.test.mjs) : installation, nom et logo, sessions, adresses, brouillons volumineux, envoi, corbeille, utilisateurs et droits ;
-- [`02-ai.test.mjs`](tests/02-ai.test.mjs) : tri des e-mails reçus, hameçonnage, export .ics, filtres, résumé et cache, réponses suggérées, rédaction, recherche par le sens et droits d'accès, questions avec sources, indexation, résumé quotidien (heure, une fois par jour, secret), réglages, quotas, erreurs du fournisseur, isolation du contenu des e-mails dans les consignes.
+- [`02-ai.test.mjs`](tests/02-ai.test.mjs) : tri des e-mails reçus, hameçonnage, export .ics, filtres, résumé et cache, traduction, réponses suggérées, rédaction, recherche par le sens et droits d'accès, questions avec sources, indexation, résumé quotidien (heure, une fois par jour, secret), réglages, quotas, erreurs du fournisseur, isolation du contenu des e-mails dans les consignes.
 
 Aucun service réel n'est appelé et aucune clé n'est nécessaire. `TEST_SERVER_LOG=1 npm test` affiche les journaux de l'app en cas d'échec.
 
@@ -307,6 +307,7 @@ Les modèles par défaut ci-dessus sont des suggestions : les catalogues évolue
 - Les secrets sont transmis à Cloudflare via un fichier temporaire (`--secrets-file`) supprimé aussitôt ; le script vide aussi le fichier `.open-next/cloudflare/next-env.mjs` où OpenNext recopierait sinon le contenu de `.env`.
 - Mots de passe hachés en PBKDF2-SHA256, sessions signées HMAC-SHA256 (révocables par utilisateur).
 - L'API du Worker de réception est protégée par `INBOX_SECRET` (comparaison en temps constant) ; seules les images des e-mails et les logos sont publics (le logo de l'instance est servi publiquement sur `/brand/icon.png`).
+- E-mails reçus : le résultat SPF / DKIM / DMARC calculé par Cloudflare Email Routing (en-tête `Authentication-Results` de `mx.cloudflare.net`) est affiché à côté de l'expéditeur (« Vérifié » ou « Non authentifié ») et transmis au tri IA ; un échec déclenche toujours l'alerte d'hameçonnage. Seuls les en-têtes placés au-dessus du premier `Received` sont lus, un faux résultat écrit par l'expéditeur est donc ignoré.
 - IA : contenu des e-mails isolé des consignes, aucune action automatique, droits par boîte respectés — voir [Confidentialité et sécurité](#confidentialité-et-sécurité).
 - Utilisez de préférence un [token d'exécution restreint](#recommandé--séparer-le-token-de-déploiement-et-le-token-dexécution).
 - Pour signaler une faille, ouvrez une *security advisory* privée sur le dépôt GitHub plutôt qu'une issue publique.

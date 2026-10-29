@@ -15,7 +15,7 @@ type AiSettingsData = {
 
 const FEATURES: { id: keyof Features; label: string; hint: string }[] = [
   { id: "compose", label: "Assistant de rédaction", hint: "Rédiger, corriger, reformuler et traduire depuis l'éditeur." },
-  { id: "summary", label: "Résumés et réponses suggérées", hint: "À la demande, depuis la lecture d'un e-mail." },
+  { id: "summary", label: "Résumés, traduction et réponses suggérées", hint: "À la demande, depuis la lecture d'un e-mail." },
   { id: "triage", label: "Tri des e-mails reçus", hint: "Catégorie, priorité, réponse attendue, hameçonnage et rendez-vous, à chaque réception." },
   { id: "search", label: "Recherche par le sens et questions", hint: "Chaque e-mail est converti en vecteur (embeddings) pour être retrouvé par son sens." },
 ];

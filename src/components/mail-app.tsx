@@ -780,7 +780,14 @@ function Mailbox() {
 
             {/* Lecture */}
             <section className={cn("min-w-0 flex-1 bg-bg", !selectedId && "hidden lg:block")}>
-              <MessageView deliveryError={deliveryError} message={shown} loading={Boolean(selectedId) && !shown} onAction={handleAction} onBack={() => setSelectedId(null)} />
+              <MessageView deliveryError={deliveryError} message={shown}
+                loading={Boolean(selectedId) && !shown}
+                onAction={handleAction}
+                onAiChange={(ai) => {
+                  setSelected((m) => (m && m.id === shown?.id ? { ...m, ai } : m));
+                  void loadMessages();
+                }}
+                onBack={() => setSelectedId(null)} />
             </section>
           </div>
         )}
