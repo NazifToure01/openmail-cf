@@ -36,6 +36,25 @@ export type User = {
   /** Incrémenté pour révoquer toutes les sessions de l'utilisateur */
   tokenVersion: number;
   disabled?: boolean;
+  /** Adresse personnelle à laquelle les identifiants sont envoyés (le compte n'y a pas encore accès) */
+  contactEmail?: string | null;
+  /** Mot de passe provisoire : à changer avant de pouvoir utiliser l'app */
+  mustChangePassword?: boolean;
+  /** Dernier envoi des identifiants par e-mail */
+  credentialsSentAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Téléphone qui reçoit les notifications de l'appli mobile (id = jeton Expo) */
+export type Device = {
+  id: string;
+  userId: string;
+  platform: "ios" | "android";
+  /** Langue des notifications */
+  locale: "fr" | "en";
+  /** tokenVersion de l'utilisateur à l'enregistrement : une session révoquée ne reçoit plus rien */
+  tokenVersion: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -53,6 +72,7 @@ export const contacts = new Table<Contact>("contacts", { key: "address" });
 export const attachments = new Table<StoredAttachment>("attachments", { key: "id" });
 export const images = new Table<LibraryImage>("images", { key: "name" });
 export const users = new Table<User>("users", { key: "id" });
+export const devices = new Table<Device>("devices", { key: "id" });
 export const settings = new Table<BrandingSetting>("settings", { key: "id" });
 export const aiSettings = new Table<AiSetting>("settings", { key: "id" });
 export const aiUsage = new Table<AiUsage>("ai_usage", { key: "id" });

@@ -39,6 +39,9 @@ const NEUTRALIZED = [
   "AI_GATEWAY_ID",
   "AI_AUTO_DAILY_LIMIT",
   "APP_HOSTNAME",
+  "EXPO_ACCESS_TOKEN",
+  "MAIL_APP_IOS_URL",
+  "MAIL_APP_ANDROID_URL",
 ];
 
 const env = {
@@ -56,6 +59,7 @@ const env = {
   INBOX_WORKER_URL: `${mockUrl}/inbox`,
   INBOX_SECRET: inboxSecret,
   OUTBOUND_SECRET: "test-outbound-secret",
+  EXPO_PUSH_URL: `${mockUrl}/push/send`,
   PUBLIC_APP_URL: base,
   AI_PROVIDER: "openai-compatible",
   AI_BASE_URL: `${mockUrl}/v1`,

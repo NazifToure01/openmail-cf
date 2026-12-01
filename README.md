@@ -172,11 +172,19 @@ Toutes se placent dans `.env` (jamais versionné). Voir `.env.example` pour le m
 | `AI_MODEL` / `AI_EMBEDDING_MODEL` | | Modèles de texte et d'embeddings (défauts selon le fournisseur) |
 | `AI_GATEWAY_ID` | | Passe les appels Workers AI par Cloudflare AI Gateway |
 | `AI_AUTO_DAILY_LIMIT` | | Plafond quotidien des traitements IA automatiques (défaut 2000) |
+| `MAIL_APP_IOS_URL` / `MAIL_APP_ANDROID_URL` | | Liens de l'appli mobile, ajoutés à l'e-mail des identifiants |
+| `EXPO_ACCESS_TOKEN` | | Jeton Expo des notifications push, si l'envoi sécurisé est activé dans le projet Expo (secret) |
 
 
 ### Envoi depuis une autre application (facultatif)
 
 Avec `OUTBOUND_SECRET` défini (`openssl rand -hex 32`, puis `npm run deploy`), une application de confiance peut envoyer par `POST /api/outbound/send` avec l'en-tête `Authorization: Bearer <OUTBOUND_SECRET>` et le corps `{ "from": "vous@domaine", "to": { "address": "…", "name": "…" }, "subject": "…", "bodyHtml": "<p>…</p>" }`. L'adresse d'envoi doit exister dans Réglages → Adresses : son nom et sa signature sont repris, et le message est rangé dans « Envoyés ». Un seul destinataire, sans pièce jointe. Sans `OUTBOUND_SECRET`, la route répond 404.
+
+### Comptes des collaborateurs et appli mobile
+
+- **Identifiants par e-mail** : dans Réglages → Utilisateurs, « Générer un mot de passe et l'envoyer à l'adresse personnelle » crée un mot de passe provisoire (`xxxx-xxxx-xxxx`) et l'envoie depuis l'adresse par défaut du domaine (`POST /api/users` avec `{ sendCredentials: true, contactEmail }` ; si l'envoi échoue, le compte n'est pas créé). « Envoyer un nouveau mot de passe » sur un compte existant : `POST /api/users/:id/credentials` (déconnecte la personne).
+- **Mot de passe provisoire** : tant qu'il n'est pas changé, l'API répond `403` avec `code: "password_change_required"`, sauf `GET` / `PATCH /api/auth/me` ; le web ouvre `/change-password`. Un changement de mot de passe renvoie un nouveau `token` (et un nouveau cookie) : l'appareil reste connecté, les autres sont déconnectés.
+- **Appli mobile** : connexion par `POST /api/auth/login` puis en-tête `Authorization: Bearer <token>`. Téléphone enregistré par `POST /api/devices` `{ token: "ExponentPushToken[…]", platform: "ios" | "android", locale: "fr" | "en" }`, oublié par `DELETE /api/devices` `{ token }`. À chaque e-mail reçu, chaque téléphone est prévenu pour les seules boîtes de son compte (expéditeur et objet, jamais le contenu ; au-delà de 3 e-mails, un récapitulatif). Un compte désactivé, supprimé ou déconnecté par un changement de mot de passe ne reçoit plus rien ; un téléphone désinstallé est oublié.
 
 ## Ce que fait `npm run deploy`
 

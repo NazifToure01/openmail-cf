@@ -15,10 +15,10 @@ import type { Address, ComposeInput, Message, MessageSummary } from "./types";
 export { HttpError };
 
 /** Handler authentifié : utilisateur connecté, erreurs en JSON */
-export function handler<A extends unknown[]>(fn: (...args: A) => Promise<Response>) {
+export function handler<A extends unknown[]>(fn: (...args: A) => Promise<Response>, options: { allowPendingPassword?: boolean } = {}) {
   return (...args: A): Promise<Response> =>
     guard(async () => {
-      const user = await authenticate();
+      const user = await authenticate(undefined, options);
       return runAsUser(user, () => fn(...args));
     });
 }

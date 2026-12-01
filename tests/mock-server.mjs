@@ -127,6 +127,16 @@ export function startMockServer(port = 0) {
       return json(res, 200, { success: true, result: { delivered: to, queued: [], permanent_bounces: [], message_id: `<sent-${++seq}@mock>` } });
     }
 
+    // Service push Expo : un jeton contenant « Gone » simule une appli désinstallée
+    if (path === "/push/send" && req.method === "POST") {
+      log.push({ type: "push", body });
+      return json(res, 200, {
+        data: body.map((m) =>
+          m.to.includes("Gone") ? { status: "error", details: { error: "DeviceNotRegistered" } } : { status: "ok", id: `ticket-${++seq}` },
+        ),
+      });
+    }
+
     json(res, 404, { error: `Mock : ${req.method} ${path}` });
   });
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server)));

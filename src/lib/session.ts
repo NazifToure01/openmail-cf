@@ -18,13 +18,19 @@ export function publicUser(u: User | SessionUser): SessionUser {
   return rest;
 }
 
-/** Lit et valide la session de la requête (jeton signé + utilisateur actif + version du jeton) */
-export async function authenticate(explicitToken?: string): Promise<SessionUser> {
+/**
+ * Lit et valide la session de la requête (jeton signé + utilisateur actif + version du jeton).
+ * Un mot de passe provisoire bloque tout sauf son changement (`allowPendingPassword`).
+ */
+export async function authenticate(explicitToken?: string, { allowPendingPassword = false } = {}): Promise<SessionUser> {
   const [h, c] = await Promise.all([headers(), cookies()]);
   const payload = await verifySessionToken(explicitToken ?? tokenFromRequest(h, c.get(SESSION_COOKIE)?.value));
   if (!payload) throw new HttpError(401, "Non authentifié");
   const user = await users.get(payload.uid);
   if (!user || user.disabled || user.tokenVersion !== payload.v) throw new HttpError(401, "Session expirée");
+  if (user.mustChangePassword && !allowPendingPassword) {
+    throw new HttpError(403, "Choisissez votre mot de passe pour continuer", "password_change_required");
+  }
   return publicUser(user);
 }
 

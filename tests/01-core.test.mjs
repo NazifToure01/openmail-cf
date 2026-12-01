@@ -135,9 +135,14 @@ test("utilisateurs : création, droits, désactivation, mot de passe", async () 
 
   const t = await new Client().login("temp@example.com", "motdepasse-456");
   assert.equal((await t.get("/api/users")).status, 403, "réservé aux administrateurs");
+  const old = new Client();
+  old.cookie = t.cookie;
   const changed = await t.patch("/api/auth/me", { currentPassword: "motdepasse-456", newPassword: "nouveau-mdp-789" });
   assert.equal(changed.data.reauth, true);
-  assert.equal((await t.get("/api/auth/me")).status, 401, "ancienne session révoquée");
+  assert.equal((await old.get("/api/auth/me")).status, 401, "ancienne session révoquée");
+  // Cet appareil reçoit une nouvelle session (cookie et jeton)
+  assert.ok(changed.data.token);
+  assert.equal((await t.get("/api/auth/me")).status, 200, "nouvelle session");
 
   assert.equal((await a.patch("/api/users/temp@example.com", { disabled: true })).data.user.disabled, true);
   assert.equal((await new Client().post("/api/auth/login", { email: "temp@example.com", password: "nouveau-mdp-789" })).status, 401);

@@ -30,9 +30,9 @@ export default function LoginPage() {
       body: JSON.stringify({ email, password }),
     }).catch(() => null);
     if (res?.ok) {
-      // Rechargement complet volontaire (cookie de session)
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-      window.location.href = "/";
+      const data = (await res.json().catch(() => ({}))) as { user?: { mustChangePassword?: boolean } };
+      // Rechargement complet volontaire (cookie de session) ; mot de passe provisoire : à changer d'abord
+      window.location.href = data.user?.mustChangePassword ? "/change-password" : "/";
       return;
     }
     const data = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;

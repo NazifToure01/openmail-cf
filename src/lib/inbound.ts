@@ -3,6 +3,7 @@ import { after } from "next/server";
 import PostalMime from "postal-mime";
 import sanitizeHtml from "sanitize-html";
 import { processIncoming } from "./ai-mail";
+import { notifyNewMail } from "./push";
 import { storeAttachment } from "./attachments";
 import { DuplicateError } from "./db";
 import { checkAuth } from "./mail-auth";
@@ -62,8 +63,9 @@ async function runSync(): Promise<number> {
     }
     if (!more || pending.length === 0) break;
   }
-  // Tri et indexation par l'IA (si activés), après la réponse pour ne pas retarder l'import
-  if (imported.length) after(() => processIncoming(imported));
+  // Notifications de l'appli mobile, puis tri et indexation par l'IA (si activés), après la réponse
+  // pour ne pas retarder l'import
+  if (imported.length) after(() => Promise.allSettled([notifyNewMail(imported), processIncoming(imported)]));
   return imported.length;
 }
 

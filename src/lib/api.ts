@@ -22,6 +22,12 @@ export async function api<T>(url: string, init: RequestInit & { json?: unknown }
     throw new ApiError(401, "Session expirée");
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403 && (data as { code?: string }).code === "password_change_required" && !url.startsWith("/api/auth/")) {
+    // Mot de passe provisoire : à changer avant tout
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/change-password";
+    throw new ApiError(403, (data as { error?: string }).error || "Mot de passe à changer", data);
+  }
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error || `Erreur ${res.status}`, data);
   return data as T;
 }

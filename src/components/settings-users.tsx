@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, Pencil, Plus, ShieldCheck, Trash2, UserCog, Users } from "lucide-react";
+import { KeyRound, Mail, Pencil, Plus, ShieldCheck, Trash2, UserCog, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Avatar, Button, Field, IconButton, Modal, cn, inputClass, useToast } from "./ui";
@@ -12,6 +12,9 @@ export type AppUser = {
   role: "admin" | "member";
   access: { domain: string; mailboxes: "*" | string[] }[];
   disabled?: boolean;
+  contactEmail?: string | null;
+  mustChangePassword?: boolean;
+  credentialsSentAt?: string | null;
 };
 
 type Draft = {
@@ -20,6 +23,10 @@ type Draft = {
   name: string;
   role: "admin" | "member";
   password: string;
+  /** Adresse personnelle qui reçoit les identifiants */
+  contactEmail: string;
+  /** Création : mot de passe provisoire généré et envoyé par e-mail (sinon saisi ici) */
+  sendCredentials: boolean;
   disabled: boolean;
   /** Par domaine : null = pas d'accès, "*" = toutes les boîtes, sinon adresses séparées par des virgules */
   access: Record<string, "*" | string | null>;
@@ -31,6 +38,8 @@ const toDraft = (u: AppUser | null, domains: string[]): Draft => ({
   name: u?.name ?? "",
   role: u?.role ?? "member",
   password: "",
+  contactEmail: u?.contactEmail ?? "",
+  sendCredentials: !u,
   disabled: Boolean(u?.disabled),
   access: Object.fromEntries(
     domains.map((d) => {
@@ -83,11 +92,33 @@ export function UsersSettings({ me }: { me: AppUser }) {
       role: editing.role,
       disabled: editing.disabled,
       access,
-      ...(editing.password ? { password: editing.password } : {}),
+      contactEmail: editing.contactEmail.trim(),
+      ...(!editing.id && editing.sendCredentials ? { sendCredentials: true } : editing.password ? { password: editing.password } : {}),
     };
     try {
       await api(editing.id ? `/api/users/${encodeURIComponent(editing.id)}` : "/api/users", { method: editing.id ? "PATCH" : "POST", json: body });
-      toast(editing.id ? "Compte mis à jour" : "Compte créé", "success");
+      toast(
+        editing.id ? "Compte mis à jour" : editing.sendCredentials ? `Compte créé, identifiants envoyés à ${editing.contactEmail.trim()}` : "Compte créé",
+        "success",
+      );
+      setEditing(null);
+      void load();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Nouveau mot de passe provisoire envoyé à l'adresse personnelle (déconnecte la personne) */
+  const resend = async (draft: Draft) => {
+    if (!draft.id) return;
+    const to = draft.contactEmail.trim();
+    if (!confirm(`Envoyer un nouveau mot de passe provisoire à ${to} ? ${draft.name || draft.email} sera déconnecté de tous ses appareils.`)) return;
+    setSaving(true);
+    try {
+      await api(`/api/users/${encodeURIComponent(draft.id)}/credentials`, { method: "POST", json: { contactEmail: to } });
+      toast(`Identifiants envoyés à ${to}`, "success");
       setEditing(null);
       void load();
     } catch (err) {
@@ -128,6 +159,7 @@ export function UsersSettings({ me }: { me: AppUser }) {
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium">{u.name}</span>
                   {u.role === "admin" && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="Administrateur" />}
+                  {u.mustChangePassword && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted">Mot de passe provisoire</span>}
                   {u.disabled && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted">Désactivé</span>}
                   {u.id === me.id && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent">Vous</span>}
                 </div>
@@ -155,7 +187,11 @@ export function UsersSettings({ me }: { me: AppUser }) {
         footer={
           <>
             <Button onClick={() => setEditing(null)}>Annuler</Button>
-            <Button variant="primary" onClick={save} disabled={saving || !editing?.email || (!editing?.id && editing?.password.length < 10)}>
+            <Button variant="primary" onClick={save} disabled={
+                saving ||
+                !editing?.email ||
+                (!editing?.id && (editing?.sendCredentials ? !editing.contactEmail.trim() : editing?.password.length < 10))
+              }>
               Enregistrer
             </Button>
           </>
@@ -177,9 +213,48 @@ export function UsersSettings({ me }: { me: AppUser }) {
                 <input className={inputClass} type="email" disabled={Boolean(editing.id)} value={editing.email} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
               </Field>
             </div>
-            <Field label={editing.id ? "Nouveau mot de passe (laisser vide pour ne pas changer)" : "Mot de passe (10 caractères minimum)"} hint="Changer le mot de passe déconnecte la personne sur tous ses appareils.">
-              <input className={inputClass} type="password" autoComplete="new-password" value={editing.password} onChange={(e) => setEditing({ ...editing, password: e.target.value })} />
+            <Field
+              label="Adresse personnelle"
+              hint="Reçoit les identifiants (l'identifiant ci-dessus n'est pas encore consultable par la personne)."
+            >
+              <input
+                className={inputClass}
+                type="email"
+                placeholder="prenom.nom@gmail.com"
+                value={editing.contactEmail}
+                onChange={(e) => setEditing({ ...editing, contactEmail: e.target.value })}
+              />
             </Field>
+            {!editing.id && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={editing.sendCredentials}
+                  onChange={(e) => setEditing({ ...editing, sendCredentials: e.target.checked })}
+                />
+                <span>
+                  Générer un mot de passe et l&apos;envoyer à l&apos;adresse personnelle
+                  <span className="block text-xs text-muted">La personne le change à sa première connexion, sur le web ou dans l&apos;appli mobile.</span>
+                </span>
+              </label>
+            )}
+            {editing.id && editing.id !== me.id && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2.5 text-sm">
+                <span className="flex-1 text-muted">Mot de passe oublié ou jamais reçu ?</span>
+                <Button onClick={() => resend(editing)} disabled={saving || !editing.contactEmail.trim()}>
+                  <Mail size={15} /> Envoyer un nouveau mot de passe
+                </Button>
+              </div>
+            )}
+            {(editing.id || !editing.sendCredentials) && (
+              <Field
+                label={editing.id ? "Ou choisir un nouveau mot de passe (laisser vide pour ne pas changer)" : "Mot de passe (10 caractères minimum)"}
+                hint="Changer le mot de passe déconnecte la personne sur tous ses appareils."
+              >
+                <input className={inputClass} type="password" autoComplete="new-password" value={editing.password} onChange={(e) => setEditing({ ...editing, password: e.target.value })} />
+              </Field>
+            )}
             <div className="flex flex-wrap gap-4 text-sm">
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={editing.role === "admin"} disabled={editing.id === me.id} onChange={(e) => setEditing({ ...editing, role: e.target.checked ? "admin" : "member" })} />

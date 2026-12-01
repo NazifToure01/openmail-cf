@@ -24,3 +24,12 @@ export function cleanAccess(raw: unknown, knownDomains: string[]): User["access"
   }
   return out;
 }
+
+/** Adresse personnelle facultative, différente de l'identifiant (qui n'est pas encore consultable) */
+export function cleanContactEmail(value: unknown, login: string): string | null {
+  const address = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!address) return null;
+  if (!isValidEmail(address)) throw new HttpError(400, "Adresse personnelle invalide");
+  if (address === login) throw new HttpError(400, "L'adresse personnelle doit être différente de l'identifiant");
+  return address;
+}

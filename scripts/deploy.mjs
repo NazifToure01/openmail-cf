@@ -381,6 +381,8 @@ async function main() {
         INBOX_WORKER_URL: inboxUrl,
         INBOX_WORKER_NAME: config.inboxName,
         ...(env.BRAND_ASSETS_URL ? { BRAND_ASSETS_URL: env.BRAND_ASSETS_URL } : {}),
+        // Liens de l'appli mobile ajoutés à l'e-mail des identifiants
+        ...Object.fromEntries(["MAIL_APP_IOS_URL", "MAIL_APP_ANDROID_URL"].filter((k) => env[k]?.trim()).map((k) => [k, env[k].trim()])),
         ...Object.fromEntries(AI_VARS.filter((k) => env[k]?.trim()).map((k) => [k, env[k].trim()])),
       },
     };
@@ -407,6 +409,7 @@ async function main() {
       INBOX_SECRET: state.inboxSecret,
       OUTBOUND_SECRET: env.OUTBOUND_SECRET,
       AI_API_KEY: env.AI_API_KEY,
+      EXPO_ACCESS_TOKEN: env.EXPO_ACCESS_TOKEN,
     };
     withSecretsFile(secrets, (file) =>
       run("npx", ["opennextjs-cloudflare", "deploy", "--config", "wrangler.deploy.jsonc", "--secrets-file", file], wranglerEnv),
