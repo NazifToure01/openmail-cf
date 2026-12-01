@@ -405,6 +405,7 @@ async function main() {
       APP_PASSWORD: env.APP_PASSWORD,
       SESSION_SECRET: env.SESSION_SECRET,
       INBOX_SECRET: state.inboxSecret,
+      OUTBOUND_SECRET: env.OUTBOUND_SECRET,
       AI_API_KEY: env.AI_API_KEY,
     };
     withSecretsFile(secrets, (file) =>

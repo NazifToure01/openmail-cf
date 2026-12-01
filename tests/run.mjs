@@ -55,6 +55,7 @@ const env = {
   CLOUDFLARE_API_BASE: `${mockUrl}/client/v4`,
   INBOX_WORKER_URL: `${mockUrl}/inbox`,
   INBOX_SECRET: inboxSecret,
+  OUTBOUND_SECRET: "test-outbound-secret",
   PUBLIC_APP_URL: base,
   AI_PROVIDER: "openai-compatible",
   AI_BASE_URL: `${mockUrl}/v1`,

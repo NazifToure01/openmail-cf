@@ -23,6 +23,8 @@ export async function proxy(request: NextRequest) {
     pathname === "/api/inbox/hook" ||
     // Résumé quotidien déclenché par la tâche planifiée du Worker (protégé par INBOX_SECRET)
     pathname === "/api/ai/digest" ||
+    // Envoi par une application de confiance (protégé par OUTBOUND_SECRET)
+    pathname === "/api/outbound/send" ||
     pathname === "/api/health" ||
     // Images des e-mails et logos : lues par les clients mail des destinataires
     pathname.startsWith("/img/") ||

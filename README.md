@@ -173,6 +173,11 @@ Toutes se placent dans `.env` (jamais versionné). Voir `.env.example` pour le m
 | `AI_GATEWAY_ID` | | Passe les appels Workers AI par Cloudflare AI Gateway |
 | `AI_AUTO_DAILY_LIMIT` | | Plafond quotidien des traitements IA automatiques (défaut 2000) |
 
+
+### Envoi depuis une autre application (facultatif)
+
+Avec `OUTBOUND_SECRET` défini (`openssl rand -hex 32`, puis `npm run deploy`), une application de confiance peut envoyer par `POST /api/outbound/send` avec l'en-tête `Authorization: Bearer <OUTBOUND_SECRET>` et le corps `{ "from": "vous@domaine", "to": { "address": "…", "name": "…" }, "subject": "…", "bodyHtml": "<p>…</p>" }`. L'adresse d'envoi doit exister dans Réglages → Adresses : son nom et sa signature sont repris, et le message est rangé dans « Envoyés ». Un seul destinataire, sans pièce jointe. Sans `OUTBOUND_SECRET`, la route répond 404.
+
 ## Ce que fait `npm run deploy`
 
 Le script [`scripts/deploy.mjs`](scripts/deploy.mjs) est **idempotent** : relancez-le autant de fois que nécessaire.

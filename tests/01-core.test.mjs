@@ -91,6 +91,33 @@ test("envoi : appel de l'API Cloudflare, message dans Envoyés, contacts mémori
   assert.equal((await a.post("/api/send", { from: { address: "contact@example.com" }, to: [], subject: "x", bodyHtml: "<p>x</p>" })).status, 400);
 });
 
+test("envoi externe : secret exigé, adresse existante, signature reprise, rangé dans Envoyés", async () => {
+  const send = (body, secret = "test-outbound-secret") =>
+    fetch(`${BASE}/api/outbound/send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const mail = { from: "contact@example.com", to: { address: "awa@test.org", name: "Awa" }, subject: "Besoin d'aide ?", bodyHtml: "<p>Bonjour Awa</p>" };
+  assert.equal((await send(mail, "mauvais")).status, 401);
+  assert.equal((await send({ ...mail, from: "inconnu@example.com" })).status, 400);
+  assert.equal((await send({ ...mail, to: null })).status, 400);
+  assert.equal((await send({ ...mail, subject: " " })).status, 400);
+
+  const a = await admin();
+  const sig = await a.post("/api/signatures", { name: "Contact", html: "<p>Signature externe</p>" });
+  const id = (await a.get("/api/identities")).data.identities.find((i) => i.address === "contact@example.com").id;
+  await a.patch(`/api/identities/${id}`, { address: "contact@example.com", name: "Contact", signatureId: sig.data.signature.id });
+
+  const r = await send(mail);
+  assert.equal(r.status, 200, await r.clone().text());
+  const sent = (await mockLog()).filter((e) => e.type === "send").at(-1);
+  assert.equal(sent.body.subject, "Besoin d'aide ?");
+  assert.match(sent.body.html, /Signature externe/);
+  const list = await a.get("/api/messages?folder=sent");
+  assert.ok(list.data.messages.some((m) => m.subject === "Besoin d'aide ?"));
+});
+
 test("corbeille : placer, restaurer, suppression définitive seulement depuis la corbeille", async () => {
   const a = await admin();
   const m = (await a.get("/api/messages?folder=sent")).data.messages[0];
