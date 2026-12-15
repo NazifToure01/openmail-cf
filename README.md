@@ -178,7 +178,7 @@ Toutes se placent dans `.env` (jamais versionné). Voir `.env.example` pour le m
 
 ### Envoi depuis une autre application (facultatif)
 
-Avec `OUTBOUND_SECRET` défini (`openssl rand -hex 32`, puis `npm run deploy`), une application de confiance peut envoyer par `POST /api/outbound/send` avec l'en-tête `Authorization: Bearer <OUTBOUND_SECRET>` et le corps `{ "from": "vous@domaine", "to": { "address": "…", "name": "…" }, "subject": "…", "bodyHtml": "<p>…</p>" }`. L'adresse d'envoi doit exister dans Réglages → Adresses : son nom et sa signature sont repris, et le message est rangé dans « Envoyés ». Un seul destinataire, sans pièce jointe. Sans `OUTBOUND_SECRET`, la route répond 404.
+Avec `OUTBOUND_SECRET` défini (`openssl rand -hex 32`, puis `npm run deploy`), une application de confiance peut envoyer par `POST /api/outbound/send` avec l'en-tête `Authorization: Bearer <OUTBOUND_SECRET>` et le corps `{ "from": "vous@domaine", "to": { "address": "…", "name": "…" }, "subject": "…", "bodyHtml": "<p>…</p>" }`. L'adresse d'envoi doit exister dans Réglages → Adresses : son nom et sa signature sont repris, et le message est rangé dans « Envoyés ». Un seul destinataire. Pièces jointes facultatives : `attachments: [{ "filename": "preuve.pdf", "type": "application/pdf", "content": "<base64>" }]`, 3 au plus, 5 Mo encodés pour tout le message ; elles sont gardées avec le message dans « Envoyés ». Sans `OUTBOUND_SECRET`, la route répond 404.
 
 ### Comptes des collaborateurs et appli mobile
 

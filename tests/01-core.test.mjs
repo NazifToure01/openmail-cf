@@ -116,6 +116,19 @@ test("envoi externe : secret exigé, adresse existante, signature reprise, rang�
   assert.match(sent.body.html, /Signature externe/);
   const list = await a.get("/api/messages?folder=sent");
   assert.ok(list.data.messages.some((m) => m.subject === "Besoin d'aide ?"));
+
+  // Pièce jointe (ex. preuve de remboursement) : transmise à Cloudflare et gardée avec le message.
+  const pdf = Buffer.from("%PDF-1.4 preuve").toString("base64");
+  assert.equal((await send({ ...mail, attachments: [{ filename: "x.pdf", type: "application/pdf", content: "@@" }] })).status, 400);
+  assert.equal((await send({ ...mail, attachments: new Array(4).fill({ filename: "x.pdf", type: "application/pdf", content: pdf }) })).status, 400);
+  const withFile = await send({ ...mail, subject: "Remboursement", attachments: [{ filename: "preuve.pdf", type: "application/pdf", content: pdf }] });
+  assert.equal(withFile.status, 200, await withFile.clone().text());
+  const sentFile = (await mockLog()).filter((e) => e.type === "send").at(-1);
+  assert.equal(sentFile.body.attachments.length, 1);
+  assert.equal(sentFile.body.attachments[0].filename, "preuve.pdf");
+  assert.equal(sentFile.body.attachments[0].content, pdf);
+  const stored = (await a.get("/api/messages?folder=sent")).data.messages.find((m) => m.subject === "Remboursement");
+  assert.equal(stored.attachmentCount, 1);
 });
 
 test("corbeille : placer, restaurer, suppression définitive seulement depuis la corbeille", async () => {

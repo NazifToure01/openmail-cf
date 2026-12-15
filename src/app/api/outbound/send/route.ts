@@ -1,11 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { MAX_MESSAGE_BYTES } from "@/lib/addresses";
+import { storeAttachment } from "@/lib/attachments";
 import { CloudflareError, sendWithCloudflare, toCloudflareAddress } from "@/lib/cloudflare";
 import { instanceDomain } from "@/lib/domains";
 import { buildEmailHtml, htmlToText } from "@/lib/email-html";
 import { HttpError, normalizeCompose, publicHandler, readJson, rememberContacts, summarize } from "@/lib/server";
 import { identities, messages, signatures } from "@/lib/store";
-import type { Message } from "@/lib/types";
+import type { AttachmentMeta, Message } from "@/lib/types";
 
 const digest = (v: string) => createHash("sha256").update(v).digest();
 
@@ -13,7 +14,8 @@ const digest = (v: string) => createHash("sha256").update(v).digest();
  * Envoi par une application de confiance (ex. back-office d'une société du domaine), sans session :
  * authentifié par OUTBOUND_SECRET. L'expéditeur doit être une adresse déjà créée dans Réglages → Adresses ;
  * son nom et sa signature par défaut sont repris, et le message est rangé dans « Envoyés » comme un envoi
- * fait depuis l'interface. Un seul destinataire, sans pièce jointe ni copie : relances individuelles.
+ * fait depuis l'interface. Un seul destinataire, sans copie : relances individuelles. Pièces jointes
+ * facultatives (3 au plus, en base64), ex. la preuve d'un remboursement envoyée par le support.
  * Route désactivée tant que OUTBOUND_SECRET n'est pas défini.
  */
 export const POST = publicHandler(async (request: Request) => {
@@ -44,10 +46,12 @@ export const POST = publicHandler(async (request: Request) => {
   if (input.to.length !== 1) throw new HttpError(400, "Un seul destinataire");
   if (!input.subject.trim()) throw new HttpError(400, "Objet manquant");
 
+  const files = readOutboundAttachments(raw.attachments);
   const signature = identity.signatureId ? await signatures.get(identity.signatureId) : null;
   const html = buildEmailHtml({ bodyHtml: input.bodyHtml, signatureHtml: signature?.html ?? null, quotedHtml: null });
   const text = htmlToText(html);
-  if (Buffer.byteLength(html) + Buffer.byteLength(text) > MAX_MESSAGE_BYTES) {
+  const size = Buffer.byteLength(html) + Buffer.byteLength(text) + files.reduce((s, f) => s + f.content.length, 0);
+  if (size > MAX_MESSAGE_BYTES) {
     throw new HttpError(413, "Message trop volumineux");
   }
 
@@ -67,7 +71,7 @@ export const POST = publicHandler(async (request: Request) => {
     quotedHtml: null,
     html,
     text,
-    attachments: [],
+    attachments: [] as AttachmentMeta[],
     starred: false,
     createdAt: now,
     updatedAt: now,
@@ -79,6 +83,7 @@ export const POST = publicHandler(async (request: Request) => {
       subject: input.subject,
       html,
       text,
+      attachments: files.length ? files : undefined,
     });
     message.messageId = message.result.message_id;
   } catch (err) {
@@ -86,7 +91,33 @@ export const POST = publicHandler(async (request: Request) => {
     throw err;
   }
   message.sentAt = new Date().toISOString();
+  // Fichiers gardés avec le message, visibles dans « Envoyés » comme pour un envoi depuis l'interface.
+  for (const f of files) {
+    message.attachments.push(
+      await storeAttachment(Buffer.from(f.content, "base64"), { filename: f.filename, type: f.type }),
+    );
+  }
   await messages.insert(message);
   await rememberContacts(input.to);
   return Response.json({ message: summarize(message) });
 });
+
+const MAX_OUTBOUND_ATTACHMENTS = 3;
+
+/** Pièces jointes reçues : `[{ filename, type, content (base64) }]`, 3 au plus. */
+function readOutboundAttachments(value: unknown) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_OUTBOUND_ATTACHMENTS) {
+    throw new HttpError(400, `Pièces jointes : ${MAX_OUTBOUND_ATTACHMENTS} au plus`);
+  }
+  return value.map((a: unknown) => {
+    const o = (a ?? {}) as Record<string, unknown>;
+    const filename = typeof o.filename === "string" ? o.filename.replace(/[\\/\r\n"]/g, "").trim().slice(0, 120) : "";
+    const type = typeof o.type === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(o.type) ? o.type : "";
+    const content = typeof o.content === "string" ? o.content.replace(/\s/g, "") : "";
+    if (!filename || !type || !content || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) {
+      throw new HttpError(400, "Pièce jointe invalide");
+    }
+    return { filename, type, content, disposition: "attachment" as const };
+  });
+}
